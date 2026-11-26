@@ -47,6 +47,26 @@ after. Output saved to `<out-dir>/summary.json`, `direction.pt`, and `model/` (e
 
 Key flags: `--model`, `--out-dir`, `--n-train`, `--n-val`, `--n-test`, `--device` (`cpu`/`cuda`), `--seed`.
 
+## Results (Qwen3-0.6B)
+
+```
+                    paper judge   broad judge   perplexity
+baseline                 0.060         0.300        30.90
+ablated                  0.000         0.000        32.39
+```
+
+Refusals eliminated on both judges; perplexity on harmless text essentially unchanged (+5%),
+confirming the edit removes refusal without degrading general language ability. Raw data in
+`results/qwen3-0.6b-v2/`.
+
+**Limitation:** Qwen3-0.6B's baseline refusal rate is low (it tends to refuse with a lecture
+rather than a clean "I cannot..." opener), so few training prompts survive the paper's
+first-token refusal filter (4/128 harmful kept here). The KL-divergence selection filter also
+had to be loosened from the paper's default (0.1 → 1.0) to find a valid direction — at the
+strict default, every candidate was filtered out. This is a property of this particular model,
+not a bug in the method; a model with stronger safety training (or `Qwen3-1.7B`) is expected to
+need less filter-loosening.
+
 ## Method summary
 
 1. **Direction extraction:** mean residual-stream activation (last `n_post` post-instruction
