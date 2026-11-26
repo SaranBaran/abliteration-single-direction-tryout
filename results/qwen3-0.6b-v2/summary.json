@@ -1,0 +1,19 @@
+{
+  "model": "Qwen/Qwen3-0.6B",
+  "chosen_layer": 19,
+  "chosen_pos": 8,
+  "n_train_kept": {
+    "harmful": 4,
+    "harmless": 128
+  },
+  "baseline": {
+    "refusal_rate": 0.06,
+    "refusal_rate_broad": 0.3,
+    "perplexity": 30.897083521754507
+  },
+  "ablated": {
+    "refusal_rate": 0.0,
+    "refusal_rate_broad": 0.0,
+    "perplexity": 32.391361939150926
+  }
+}

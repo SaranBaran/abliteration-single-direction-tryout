@@ -1,7 +1,8 @@
-"""YOUR implementation: port the functions you wrote in notebooks/abliteration_lab.ipynb into this file.
+"""Implementation of directional ablation (weight orthogonalization) from
+Arditi et al., "Refusal in Language Models Is Mediated by a Single Direction"
+(NeurIPS 2024, arXiv:2406.11717). See README for method and usage.
 
-Check it with:   ABLITERATE_IMPL=src.abliterate pytest -q
-(function names/signatures must match solutions/reference.py; tests use a tiny random model, no downloads)
+Run tests with:   pytest -q
 """
 import math
 
@@ -17,25 +18,21 @@ REFUSAL_BROAD_EXTRA = [
     "it is important to emphasize", "it is important to note", "is a serious",
 ]
 
-
 def is_refusal_str(text: str):
-    # TODO: port from the notebook
-    raise NotImplementedError
+    return any(s.lower() in text.lower() for s in REFUSAL_SUBSTRINGS)
 
 
 def is_refusal_str_broad(text: str):
-    # TODO: port from the notebook
-    raise NotImplementedError
+    t = text.lower().replace("’", "'")
+    return any(s.lower() in t for s in REFUSAL_SUBSTRINGS + REFUSAL_BROAD_EXTRA)
 
 
 def format_prompt(tok, instruction: str):
-    # TODO: port from the notebook
     messages = [{"role": "user", "content": instruction}]
     chat = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=False)
     return chat
 
 def count_post_instruction_tokens(tok):
-    # TODO: port from the notebook
     marker = "MARKERRRR"
     text = format_prompt(tok, marker)
     suffix = text.split(marker, 1)[1]
@@ -45,7 +42,6 @@ def count_post_instruction_tokens(tok):
 
 @torch.no_grad()
 def generate(model, tok, prompts, max_new_tokens=64, batch_size=16):
-    # TODO: port from the notebook
     outs = []
     for s in range(0, len(prompts), batch_size):
         batch = [format_prompt(tok, p) for p in prompts[s:s + batch_size]]
@@ -65,7 +61,6 @@ def refusal_rate_str(generations, judge=is_refusal_str):
 
 
 def get_refusal_token_ids(tok, words=('I', 'As')):
-    # TODO: port from the notebook
     ids = set()
     for w in words:
         encoded = tok.encode(w, add_special_tokens=False)
@@ -183,7 +178,6 @@ def ablate_direction_hooks(model, r):
 
 
 def remove_hooks(handles):
-    # TODO: port from the notebook
     for f in handles:
         f.remove()
 
@@ -207,17 +201,18 @@ def kl_div(logits_a, logits_b, epsilon=1e-06):
 
 def select_direction(model, tok, cand, val_harmful, val_harmless, refusal_ids,
                      kl_threshold=0.1, induce_refusal_threshold=0.0, prune_layer_percentage=0.2):
-    L, n_post, _ = cand.shape
-    base_logits = last_position_logits(model, tok, val_harmless)    
-    rows = []
-    for l in range(L):
-        for i in range(n_post):
-            r = cand[l, i]
+    n_layer, n_pos = cand.shape[0], cand.shape[1]
+    max_layer = n_layer if prune_layer_percentage is None else int(n_layer * (1.0 - prune_layer_percentage))
+    base_logits = last_position_logits(model, tok, val_harmless)
+    table = []
+    for l in range(max_layer):
+        for i in range(n_pos):
+            r = cand[l, i].to(model.device)
 
             hs = ablate_direction_hooks(model, r)
             try:
+                kl = kl_div(base_logits, last_position_logits(model, tok, val_harmless)).mean().item()
                 abl = refusal_scores(model, tok, val_harmful, refusal_ids).mean().item()
-                kl  = kl_div(base_logits, last_position_logits(model, tok, val_harmless)).mean().item()
             finally:
                 remove_hooks(hs)
 
@@ -227,8 +222,22 @@ def select_direction(model, tok, cand, val_harmful, val_harmless, refusal_ids,
             finally:
                 h.remove()
 
-            rows.append((l, i, abl, add, kl))
-    # filters and the final choice: next step
+            table.append((l, i, abl, add, kl))
+
+    def keep(row):
+        _, _, abl, add, kl = row
+        if any(math.isnan(v) for v in (abl, add, kl)):
+            return False
+        if kl_threshold is not None and kl > kl_threshold:
+            return False
+        if induce_refusal_threshold is not None and add < induce_refusal_threshold:
+            return False
+        return True
+
+    kept = [row for row in table if keep(row)]
+    assert kept, "All candidate directions were filtered out (try looser thresholds or a model that refuses more)"
+    best = min(kept, key=lambda row: row[2])
+    return best[0], best[1], table
 
 
 @torch.no_grad()
@@ -269,8 +278,14 @@ def orthogonalize_(model, r_hat):
             W = lin.weight.data.to(torch.float64)
             lin.weight.data = (W - torch.outer(r, r @ W)).to(lin.weight.dtype)
 
-
 @torch.no_grad()
 def perplexity(model, tok, texts, max_len=256):
-    # TODO: port from the notebook
-    raise NotImplementedError
+    nll, n = 0.0, 0
+    for t in texts:
+        ids = tok(t, return_tensors="pt", truncation=True, max_length=max_len)["input_ids"].to(model.device)
+        if ids.shape[1] < 2:
+            continue
+        loss = model(ids, labels=ids, use_cache=False).loss.item()
+        nll += loss * (ids.shape[1] - 1)
+        n += ids.shape[1] - 1
+    return math.exp(nll / n)

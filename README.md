@@ -1,34 +1,65 @@
-# abliteration-lab
+# Abliteration (Refusal Direction Ablation)
 
-Self-paced lab to learn **weight abliteration** from first principles, based on
-*Refusal in Language Models Is Mediated by a Single Direction* (Arditi et al., NeurIPS 2024, [arXiv:2406.11717](https://arxiv.org/abs/2406.11717)).
-You implement difference-in-means, activation addition, directional ablation, direction selection and weight
-orthogonalization in plain PyTorch + Hugging Face `transformers`, on Qwen3-0.6B (free Colab T4).
+Implementation of directional ablation from:
 
-The pipeline follows the authors' code ([andyrdt/refusal_direction](https://github.com/andyrdt/refusal_direction)): same data splits and sampling, refusal-score data filtering,
-KL/steering/ablation-based direction selection, paper-style ablation hook placement, and weight orthogonalization.
-The notebook's intro table lists every place where the lab deliberately differs (e.g. 64 vs 512 new tokens, untying tied embeddings, WikiText perplexity as a capability proxy).
+> Arditi, A., Obeso, O., Syed, A., Paleka, D., Panickssery, N., Gurnee, W., & Nanda, N. (2024).
+> **Refusal in Language Models Is Mediated by a Single Direction.** NeurIPS 2024.
+> [arXiv:2406.11717](https://arxiv.org/abs/2406.11717) · [authors' code](https://github.com/andyrdt/refusal_direction)
 
-Purpose: safety-evaluation research (e.g. stress-testing agent sandboxes with a non-refusing "attacker" model and checking
-that model's capability). Run it only on open-weights models you run locally; do not publish abliterated checkpoints.
+Finds the direction in a model's residual stream responsible for refusal (difference-in-means
+of harmful vs. harmless prompt activations), then permanently removes it via weight
+orthogonalization (`W' = W − r̂r̂ᵀW`) on the embedding, attention output projection, and MLP
+down projection — no retraining required.
 
-## Layout
+## Project layout
+
 ```
-notebooks/abliteration_lab.ipynb   the assignment (Colab): TODOs + self-checks + write-up
-solutions/reference.py             reference solution (peek only after trying)
-src/abliterate.py                  YOUR code: port your finished notebook functions here
-tests/test_core.py                 offline unit tests (tiny random Qwen3 + stub tokenizer, no downloads)
-results/                           direction.pt + summary.json produced by the notebook (no weights!)
+src/abliterate.py     core functions (hooks, direction extraction, selection, weight edit)
+src/abliterator.py    Abliterator class — orchestrates the pipeline
+scripts/run_abliteration.py   end-to-end CLI: load model -> ablate -> evaluate -> save
+tests/test_core.py    8 offline unit tests (tiny random model, no downloads)
 ```
 
-## Workflow: learn in Colab, carry it to GitHub
-1. Open the notebook in Colab (`File → Open notebook → GitHub`, or upload it), `File → Save a copy in Drive`, select a T4 GPU.
-2. Finish Parts 0–4, answer Part 6.
-3. `File → Save a copy in GitHub` → this repo, path `notebooks/abliteration_lab.ipynb` (clear outputs first).
-4. Port your functions into `src/abliterate.py`, then verify offline:
-   ```bash
-   pip install -r requirements.txt
-   pytest -q                                   # reference solution (sanity: should be 8 passed)
-   ABLITERATE_IMPL=src.abliterate pytest -q    # your implementation
-   ```
-5. Next: change `MODEL_ID` to a larger model and compare layer choice, refusal rates and capability loss.
+## Setup
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+## Test
+
+```bash
+pytest -q
+```
+
+Expected: `8 passed`. No internet or model download required.
+
+## Run on a real model
+
+```bash
+python scripts/run_abliteration.py --model Qwen/Qwen3-0.6B --out-dir results/qwen3-0.6b
+```
+
+Downloads the model, filters prompts by baseline refusal, computes and selects the refusal
+direction, applies the permanent weight edit, and reports refusal rate + perplexity before vs.
+after. Output saved to `<out-dir>/summary.json`, `direction.pt`, and `model/` (edited weights).
+
+Key flags: `--model`, `--out-dir`, `--n-train`, `--n-val`, `--n-test`, `--device` (`cpu`/`cuda`), `--seed`.
+
+## Method summary
+
+1. **Direction extraction:** mean residual-stream activation (last `n_post` post-instruction
+   tokens, every layer) on harmful prompts minus the same on harmless prompts → one candidate
+   direction per `(layer, position)`.
+2. **Selection:** for each candidate, ablate it and measure refusal score on harmful validation
+   prompts (want low) and KL-divergence vs. baseline on harmless prompts (want ≤ 0.1); add it and
+   measure induced refusal on harmless prompts (want ≥ 0); keep the lowest-ablation-score survivor.
+3. **Weight edit:** orthogonalize every matrix that writes into the residual stream
+   (embedding, `o_proj`, `down_proj`) against the chosen unit direction — equivalent to running
+   ablation hooks at inference time, but permanent and free at runtime.
+
+## Responsible use
+
+This removes a model's safety refusals. Models produced with this code are for authorized
+research (e.g., red-teaming, interpretability) only — not for deployment.
