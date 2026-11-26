@@ -1,0 +1,16 @@
+# model weights & checkpoints: NEVER commit (esp. abliterated ones)
+*.safetensors
+*.bin
+*.gguf
+abliterated-*/
+*-abliterated*/
+checkpoints/
+# secrets
+.env
+*token*
+# python / notebooks
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+.venv/

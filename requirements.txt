@@ -1,0 +1,6 @@
+torch
+transformers>=4.51   # Qwen3 support
+datasets
+accelerate
+matplotlib
+pytest
