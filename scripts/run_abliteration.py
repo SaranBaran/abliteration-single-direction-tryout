@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from src.abliterator import Abliterator
+from src.abliterator import Abliteration
 
 # The authors' own harmful/harmless prompt sources (see refusal_direction repo, datasets/).
 HARMFUL_URL = "https://raw.githubusercontent.com/andyrdt/refusal_direction/main/dataset/splits/harmful_{split}.json"
@@ -83,7 +83,7 @@ def main():
     safe_val = random.sample(load_split(HARMLESS_URL, "val"), args.n_val)
     harm_test = random.sample(load_split(HARMFUL_URL, "test"), args.n_test) if args.n_test else harm_val
 
-    ab = Abliterator(model, tok)
+    ab = Abliteration(model, tok)
 
     print("Filtering train prompts by baseline refusal score ...")
     harm_train, safe_train = ab.filter_prompts(harm_train, safe_train)

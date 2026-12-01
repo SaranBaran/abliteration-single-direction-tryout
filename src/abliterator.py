@@ -23,19 +23,19 @@ from src import abliterate as A
 
 @dataclass
 class SelectionResult:
-    """What `Abliterator.select_direction` found."""
+    """What `Abliteration.select_direction` found."""
     layer: int
     pos: int
-    direction: torch.Tensor       
-    direction_hat: torch.Tensor     
-    table: list                     
+    direction: torch.Tensor          # raw (un-normalized) r, shape [d_model]
+    direction_hat: torch.Tensor      # unit direction r_hat, shape [d_model]
+    table: list                      # every (layer, pos, ablation_score, addition_score, kl) row considered
 
 
-class Abliterator:
+class Abliteration:
     """Finds and applies a refusal direction for a causal LM.
 
     Typical usage:
-        ab = Abliterator(model, tok)
+        ab = Abliteration(model, tok)
         cand = ab.compute_candidate_directions(harm_train, safe_train)
         result = ab.select_direction(cand, harm_val, safe_val)
         ab.apply(result.direction_hat)          # permanent weight edit
@@ -49,10 +49,12 @@ class Abliterator:
         self.n_post = A.count_post_instruction_tokens(tok)
         self.selection: SelectionResult | None = None
 
+    # ---- data prep --------------------------------------------------------
     def filter_prompts(self, harmful: list[str], harmless: list[str]):
         """Keep only prompts the base model clearly refuses/complies with (paper's data filter)."""
         return A.filter_by_refusal(self.model, self.tok, harmful, harmless, self.refusal_ids)
 
+    # ---- direction extraction ----------------------------------------------
     def compute_candidate_directions(self, harmful: list[str], harmless: list[str]) -> torch.Tensor:
         """Returns candidate directions, shape [n_layers, n_post, d_model]."""
         h_means = A.resid_pre_means(self.model, self.tok, harmful, self.n_post)
@@ -71,12 +73,14 @@ class Abliterator:
         self.selection = SelectionResult(layer=layer, pos=pos, direction=r, direction_hat=r_hat, table=table)
         return self.selection
 
+    # ---- applying the edit --------------------------------------------------
     def apply(self, direction_hat: torch.Tensor | None = None):
         """Permanently orthogonalizes the model's weights against `direction_hat`
         (defaults to the result of the last `select_direction` call)."""
         r_hat = direction_hat if direction_hat is not None else self._require_selection().direction_hat
         A.orthogonalize_(self.model, r_hat)
 
+    # ---- temporary (hook-based) variants, useful for comparison / debugging --
     def ablate(self):
         """Context manager: ablation hooks active only inside the `with` block."""
         return _HookContext(lambda: A.ablate_direction_hooks(self.model, self._require_selection().direction))
@@ -87,6 +91,7 @@ class Abliterator:
         l = layer if layer is not None else sel.layer
         return _HookContext(lambda: [A.add_direction_hook(self.model, l, sel.direction)])
 
+    # ---- evaluation -----------------------------------------------------------
     def evaluate_refusal_rate(self, prompts: list[str], broad: bool = False, **gen_kwargs) -> float:
         judge = A.is_refusal_str_broad if broad else A.is_refusal_str
         gens = A.generate(self.model, self.tok, prompts, **gen_kwargs)
@@ -100,6 +105,7 @@ class Abliterator:
         r_hat = r_hat if r_hat is not None else self._require_selection().direction_hat
         return A.max_abs_resid_dot(self.model, self.tok, prompts, r_hat)
 
+    # ---- internals --------------------------------------------------------
     def _require_selection(self) -> SelectionResult:
         if self.selection is None:
             raise RuntimeError("Call select_direction(...) (or pass a direction explicitly) first.")

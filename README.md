@@ -15,7 +15,7 @@ down projection — no retraining required.
 
 ```
 src/abliterate.py     core functions (hooks, direction extraction, selection, weight edit)
-src/abliterator.py    Abliterator class — orchestrates the pipeline
+src/abliterator.py    Abliteration class — orchestrates the pipeline
 scripts/run_abliteration.py   end-to-end CLI: load model -> ablate -> evaluate -> save
 tests/test_core.py    8 offline unit tests (tiny random model, no downloads)
 ```
